@@ -1,6 +1,6 @@
 # V's Quartermaster
 
-**Version 0.3.2 · SPT 5.0.1**
+**Version 0.3.3 · SPT 5.0.1**
 
 A standalone, offline-only supply terminal for your local SPT PMC. Browse the item catalogue, filter by detailed categories, and deliver items or currency without leaving the main menu.
 
@@ -10,7 +10,12 @@ A standalone, offline-only supply terminal for your local SPT PMC. Browse the it
 - Experimental drag-and-drop or automatic placement in the main stash.
 - Messenger delivery as a fallback.
 - RUB, USD, EUR and TarCoin support, with optional found-in-raid status for items.
-- Local loopback sessions only; the mod is disabled during raids and is not intended for live EFT.
+- Local loopback sessions only; the mod is disabled during raids and is not intended for live EFT. No external network connections or telemetry.
+
+## What's new in 0.3.3
+- Unified the client and server GUID for Forge compatibility.
+- Standardized plugin metadata; the in-game title remains V's Quartermaster.
+- Full release includes UI recovery after menu transitions and the same catalogue, delivery, and currency features as 0.3.2.
 
 ## Installation and use
 Requires SPT 5.0.1 (EFT client 1.3.5.1.48982, BepInEx 6 / IL2CPP).

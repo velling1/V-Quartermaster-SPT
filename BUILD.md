@@ -52,3 +52,10 @@ profile handling and protocol revision 3 are unchanged.
 Version 0.3.2 (full release) includes client UI recovery after menu
 transitions, actual raid-status detection, and the same revision 3 server
 protocol. The server and client metadata now both report 0.3.2.
+
+Version 0.3.3 aligns the BepInEx plugin GUID and server mod GUID to
+com.mikkel.quartermaster for the Forge. The client metadata name is
+velling-Quartermaster and the server metadata is Quartermaster by velling.
+The in-game title remains V's Quartermaster. The protocol is unchanged.
+The BepInEx config filename changes to com.mikkel.quartermaster.cfg;
+see README.txt for optional migration of window/hotkey preferences.
