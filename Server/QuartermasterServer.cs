@@ -22,10 +22,10 @@ namespace Quartermaster.Server;
 public sealed class QuartermasterMetadata : IModMetadata
 {
     public string ModGuid { get; init; } = "com.mikkel.quartermaster";
-    public string Name { get; init; } = "V's Quartermaster";
-    public string Author { get; init; } = "Mikkel / ChatGPT";
+    public string Name { get; init; } = "Quartermaster";
+    public string Author { get; init; } = "velling";
     public List<string>? Contributors { get; init; }
-    public Version Version { get; init; } = new("0.3.2");
+    public Version Version { get; init; } = new("0.3.3");
     public Range SptVersion { get; init; } = new("5.0.1");
     public bool HasPrepatcher { get; init; }
     public List<string>? Incompatibilities { get; init; }
