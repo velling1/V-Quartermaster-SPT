@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace Quartermaster.Client;
 
-[BepInPlugin("com.mikkel.quartermaster.client", "V's Quartermaster", "0.3.2")]
+[BepInPlugin("com.mikkel.quartermaster", "velling-Quartermaster", "0.3.3")]
 [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.HardDependency)]
 [BepInProcess("EscapeFromTarkov.exe")]
 public sealed class Plugin : BasePlugin
@@ -36,7 +36,7 @@ public sealed class Plugin : BasePlugin
         }
         Il2CppInjection.RegisterAll(typeof(Plugin).Assembly,Log);
         _runner=AddComponent<Runner>();
-        Log.LogInfo("V's Quartermaster 0.3.2 ready. Open with "+ToggleKey.Value+" in your offline Gear menu.");
+        Log.LogInfo("V's Quartermaster 0.3.3 ready. Open with "+ToggleKey.Value+" in your offline Gear menu.");
     }
     public override bool Unload()
     {
