@@ -1,0 +1,15 @@
+# .NET build outputs and IDE files
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+*.dll
+*.zip
+*.log
+
+# Local environment and credentials
+.env
+.env.*

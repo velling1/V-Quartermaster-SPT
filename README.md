@@ -1,0 +1,28 @@
+# V's Quartermaster
+
+**Version 0.3.2 · SPT 5.0.1**
+
+A standalone, offline-only supply terminal for your local SPT PMC. Browse the item catalogue, filter by detailed categories, and deliver items or currency without leaving the main menu.
+
+## Features
+- Moveable, resizable graphite-and-crimson window (F8 by default).
+- Searchable item catalogue with nested categories, native item thumbnails and assembled presets.
+- Experimental drag-and-drop or automatic placement in the main stash.
+- Messenger delivery as a fallback.
+- RUB, USD, EUR and TarCoin support, with optional found-in-raid status for items.
+- Local loopback sessions only; the mod is disabled during raids and is not intended for live EFT.
+
+## Installation and use
+Requires SPT 5.0.1 (EFT client 1.3.5.1.48982, BepInEx 6 / IL2CPP).
+Back up your SPT profile first. Install both Quartermaster DLLs from the matching release into the corresponding plugin and server mod directories. Open Character > Gear and press F8.
+
+See [the full release documentation](README.txt) for exact installation paths, controls, troubleshooting, limitations and uninstall instructions.
+
+## Building the source
+See [BUILD.md](BUILD.md) for .NET 10 build instructions, dependencies and the automated test suite. This repository includes original client and server code, shared code and tests, but no game files or third-party binaries.
+
+## Test status
+The client and server were compiled against SPT 5.0.1; the automated harness covers 47 checks. Direct stash placement remains experimental, and native UI, icon loading, drag/drop and game-side inventory synchronization require in-game validation. Back up profiles and test on a disposable profile.
+
+## License
+[MIT](LICENSE.txt). V's Quartermaster is an independent fan-made mod for SPT, not affiliated with Battlestate Games.
