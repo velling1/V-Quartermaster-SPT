@@ -4,6 +4,10 @@
 
 A standalone, offline-only supply terminal for your local SPT PMC. Browse the item catalogue, filter by detailed categories, and deliver items or currency without leaving the main menu.
 
+<img width="721" height="959" alt="2" src="https://github.com/user-attachments/assets/97e12876-17d0-4a47-8aec-17b1a06b2b86" />
+<img width="718" height="697" alt="3" src="https://github.com/user-attachments/assets/55bf7155-857c-44cd-a9ab-7bf9536bf6be" />
+
+
 ## Features
 - Moveable, resizable graphite-and-crimson window (F8 by default).
 - Searchable item catalogue with nested categories, native item thumbnails and assembled presets.
