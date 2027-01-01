@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies><OutputType>Exe</OutputType><AssemblyName>Quartermaster.Tests</AssemblyName></PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="../Shared/*.cs" />
+    <ProjectReference Include="../Server/Quartermaster.Server.csproj" />
+    <PackageReference Include="SPTushonka.Server.Web" Version="5.0.1" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.1" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.1" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>
