@@ -1,4 +1,4 @@
-V'S QUARTERMASTER 0.4.2 — SPT 5.0.1
+V'S QUARTERMASTER 0.4.4 — SPT 5.0.1
 ================================
 Targets SPT 5.0.1, EFT client 1.3.5.1.48982, BepInEx 6 / IL2CPP.
 Rounded graphite-and-crimson edition with sidebar navigation. A private, offline-only supply terminal for your local SPT PMC.
@@ -14,8 +14,8 @@ INSTALL / UPGRADE
    Merge the folders and overwrite ONLY the two Quartermaster DLLs:
    BepInEx\plugins\Quartermaster\Quartermaster.Client.dll
    SPT_Runtime\user\mods\Quartermaster\Quartermaster.Server.dll
-   Both are version 0.4.2 in this full release. Do not copy any dependencies or SPT core files.
-4. Start the server and verify it lists Quartermaster 0.4.2 (author: velling).
+   Both are version 0.4.4 in this full release. Do not copy any dependencies or SPT core files.
+4. Start the server and verify it lists Quartermaster 0.4.4 (author: velling).
 5. Launch your offline PMC and press F8 in the main menu, Gear, traders
    or hideout. F8 or X closes the window. The hideout has its own game
    lifecycle and is no longer treated as an active raid.
@@ -47,8 +47,23 @@ auto-place or direct stash drop (up to 20 copies per request). Saved builds
 retain attachment templates, not wear, loaded ammunition, loose items in
 containers, or settings such as sight zero. Previously saved base-template
 favorites cannot recover attachments retroactively; drag the original again.
-Repeat drops do not remove favorites. If a mod removes a required template
-or slot, the server refuses that build rather than delivering a default.
+Repeat drops do not remove favorites. Version 0.4.3 fixes a false rejection
+of saved mounts and other attachments. Alongside normal slot filters, the
+server recognizes exact parent/slot/part relationships in your existing
+PMC inventory, saved native builds and stock presets. Slot names are
+matched without case sensitivity and emitted in their canonical form.
+A removed template or slot, or an incompatible part with no evidence of
+compatibility, is still rejected rather than silently replaced or omitted.
+Version 0.4.4 fixes the original slot capture bug: the game exposes a
+generic slot Name (e.g. mod_mount) and a precise container ID
+(e.g. mod_mount_001). New favorites record the precise ID so multiple
+mounts can coexist and exact positions are preserved. For older favorites,
+the server uses existing inventory, native builds, presets or unique
+template compatibility to recover numbered positions. If multiple positions
+are equally plausible, re-drag the ORIGINAL weapon or equipment item from
+your stash into Favorites; the old favorite may be removed manually after
+verifying the new entry. Old favorites are not automatically deleted.
+Both Messenger and direct stash delivery use the corrected materializer.
 Right-click a card to inspect catalogue metadata and item size.
 Unlabeled flare-only categories are named Signal Flares.
 Selection-box compatibility: the mod optionally patches the start-of-selection
@@ -172,11 +187,17 @@ after you no longer need the backups.
 TEST STATUS
 -----------
 Client and server built against SPT 5.0.1 public modding packages.
-99 automated checks cover the real SPT delivery router with a simulated
+138 automated checks cover the real SPT delivery router with a simulated
 backend, stash placement, category hierarchy and flare naming, validation,
 retries, scene classification, character protocol, remote-route rejection,
 favorite drop geometry, build-cart quantity planning, saved assembly trees,
-slot uniqueness, quantity limits and request idempotency.
+slot uniqueness, quantity limits and request idempotency. The new
+materializer checks exercise real SPT item models and the actual Upd
+generator, including nested mounts, existing inventory evidence, malformed
+layouts, plate filters, unique IDs and empty fire-mode configuration.
+Additional regressions cover exact numbered container IDs, multiple mounts,
+safe legacy migration, ambiguous positions and the reported MPX mount pair
+using synthetic slots and the reported IDs.
 No live game installation was available here. Native Unity drag/drop,
 icons, overlay input handling and game-side inventory synchronization
 still need an in-game test. Progression save/notification and MultiSelect /

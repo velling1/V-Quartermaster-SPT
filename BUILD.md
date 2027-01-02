@@ -119,3 +119,33 @@ container contents and loaded ammunition are not saved. Previous plain
 favorites and cart/loadout entries remain compatible. The 99 automated
 checks use a simulated backend for route behavior and validate saved
 assembly structural invariants, not native Unity drag cleanup itself.
+
+
+Version 0.4.3 retains protocol revision 5 and existing favorite data.
+The shared server materializer resolves slot names case-insensitively,
+accepts a compatible non-ammo part without treating the patron flag as a
+blanket ban, tolerates null filter sets and recognizes exact relationships
+in current PMC inventory, native saved builds and stock presets when
+the declared slot filter does not include the part. Unknown slots and
+unavailable/forbidden templates remain rejected. It emits canonical slot
+names and fresh independent IDs. SPT 5.0.1's empty fire-mode list handling
+is avoided with a detached template copy; no global database data is
+modified. Both stash and mail use the same materializer. The new 20
+regressions exercise actual item construction (including the SPT Upd
+generator) rather than only testing the simulated routing backend.
+The client preview performs a case-insensitive lookup. 119 automated
+checks pass; in-game validation remains outstanding.
+
+
+Version 0.4.4 fixes capture at its source: native Slot.ID (rather than
+Slot.Name) is recorded, sorted and used for detached previews. The server
+accepts legacy generic names only when the corresponding numbered slot is
+uniquely recoverable. Exact compatible container IDs take precedence.
+Current PMC inventory evidence outranks native saved builds and stock
+presets. Equally supported positions are rejected with a re-save instruction
+instead of silently choosing a mount. Existing configuration and protocol
+revision 5 remain unchanged. The detached legacy preview only chooses
+a numbered slot when native compatibility gives a unique match.
+138 automated checks pass, including 19 new slot identity and migration
+regressions. Both modules compile against SPT 5.0.1. A live game was not
+available, so native Slot.ID capture still requires in-game verification.
