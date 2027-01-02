@@ -5,9 +5,9 @@ using UnityEngine;
 
 namespace Quartermaster.Client;
 
-internal sealed class Overlay(ManualLogSource log) : IDisposable
+internal sealed partial class Overlay(ManualLogSource log) : IDisposable
 {
-    private const float W=720,H=700;
+    private const float W=864,H=700,BodyW=720,BodyX=144;
     // Graphite / crimson: accents are restrained, with readable light text.
     private static readonly Color Ink=new(.94f,.95f,.96f), Muted=new(.64f,.67f,.72f),
         Accent=new(.86f,.24f,.34f), AccentText=new(1f,.56f,.63f), AccentFill=new(.67f,.13f,.23f),
@@ -18,6 +18,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
 
     private readonly Dictionary<string,GUIStyle> _styles=new();
     private readonly List<Texture2D> _textures=[];
+    private readonly Dictionary<Color,Texture2D> _buttonTextures=new();
     private readonly IconCache _icons=new();
     private bool _currencyTab,_fir,_statusGood,_ready,_deliveryUncertain,_restartRequired,_categoriesOpen;
     private string _status="Connecting to local profile…",_query="",_category="",_categoryBrowse="",_amount="1",_currencyAmount="100000",_profile="",_instance="";
@@ -33,7 +34,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
     private Vector2 _press,_startWindow;
     private float _x,_y,_scale=1,_startScale;
     internal bool Open {get;private set;}
-    private bool Busy=>_catalogTask!=null||_deliveryTask!=null;
+    private bool Busy=>_catalogTask!=null||_deliveryTask!=null||_characterTask!=null;
     private bool CanOrder=>_ready&&!Busy&&!_deliveryUncertain&&!_restartRequired;
     internal bool Locked=>_pendingTarget!=null&&(_deliveryTask!=null||_deliveryUncertain)&&Open;
     internal Rect PhysicalRect=>new(_x,_y,W*_scale,H*_scale);
@@ -41,15 +42,21 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
 
     internal void Show()
     {
-        if(!_initialized){_x=Plugin.WindowX.Value;_y=Plugin.WindowY.Value;_scale=Plugin.WindowScale.Value;_initialized=true;}
+        if(!_initialized){_x=Plugin.WindowX.Value;_y=Plugin.WindowY.Value;_scale=Plugin.WindowScale.Value;_initialized=true;InitCollections();}
         ClampWindow(); Open=true;
-        if(!Busy&&!_deliveryUncertain&&!_restartRequired)LoadCatalog();
+        SelectionCompatibility.Visible=true;SelectionCompatibility.Window=PhysicalRect;NativeFavoriteDrag.ActiveOverlay=this;
+        if(!Busy&&!_deliveryUncertain&&!_restartRequired)
+        {if(_section==Section.Character)LoadCharacter();else LoadCatalog();}
     }
     private void SaveWindow(){if(!_initialized)return;Plugin.WindowX.Value=_x;Plugin.WindowY.Value=_y;Plugin.WindowScale.Value=_scale;}
     internal void Close()
     {
         if(Open)SaveWindow();
-        Open=false;_moving=_resizing=_dragging=_categoriesOpen=false;_candidate=null;
+        Open=false;SelectionCompatibility.Visible=false;NativeFavoriteDrag.Clear();EndNativeFavorite();_bulkSending=false;_capturingKey=false;_inspect=null;CancelInteraction();
+    }
+    internal void CancelInteraction()
+    {
+        _moving=_resizing=_dragging=_categoriesOpen=false;_candidate=null;_capturingKey=false;_inspect=null;EndNativeFavorite();
     }
     private void ClampWindow()
     {
@@ -61,12 +68,17 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
     internal void Update()
     {
         if(!Open)return;
-        ClampWindow();
-        if(_ready)
+        if(!Input.GetMouseButton(0))EndNativeFavorite();
+        ClampWindow();SelectionCompatibility.Window=PhysicalRect;
+        if(_bulkSending)TickBulk();
+        if(_ready&&ItemSection)
         {
-            IEnumerable<ItemCard> visible=_currencyTab?_items.Where(x=>x.Currency.Length>0):_results.Skip(_page*12).Take(12);
+            IEnumerable<ItemCard> visible=_currencyTab?_items.Where(x=>x.Currency.Length>0):_results.Skip(_page*4).Take(12);
+            if(_inspect!=null)visible=visible.Prepend(_inspect);
             _icons.Tick(visible);
         }
+        else if(_ready&&_section==Section.Cart)
+            _icons.Tick(_cart.Skip(_listPage).Take(7).Select(ResolveCart).OfType<ItemCard>());
         var mouse=ScreenMouse;
         if(_moving||_resizing)
         {
@@ -76,6 +88,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
                 ClampWindow();
             }else{_moving=_resizing=false;SaveWindow();}
         }
+        SelectionCompatibility.Window=PhysicalRect;
         if(_candidate==null)return;
         if(Input.GetMouseButton(0))
         {
@@ -85,9 +98,10 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         else
         {
             var item=_candidate;_candidate=null;
-            bool drop=_dragging&&!PhysicalRect.Contains(mouse);
+            var drop=FavoriteDrop.Target(_dragging,item.Currency.Length==0,OverFavorites(mouse),PhysicalRect.Contains(mouse));
             _dragging=false;
-            if(!drop||!CanOrder)return;
+            if(drop==ItemDropTarget.Favorites){AddFavoriteFromDrag(item);return;}
+            if(drop!=ItemDropTarget.Stash||!CanOrder)return;
             if(NativeStash.TryTarget(Input.mousePosition,_rotate,out var target,out var error))
                 Send(item,item.Currency.Length==0?_amount:_currencyAmount,item.Currency.Length==0&&_fir,target);
             else Status(error);
@@ -122,6 +136,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
 
     internal void Poll()
     {
+        PollCharacter();
         if (_catalogTask?.IsCompleted == true)
         {
             var task = _catalogTask;
@@ -144,12 +159,12 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
                     _profile = response.ProfileName;
                     _instance = response.ServerInstance;
                     _ready = true;
-                    _selected = _items.FirstOrDefault(x => x.Id == previous);
+                    _selected = (_section==Section.Favorites?FavoriteCards():_items.AsEnumerable()).FirstOrDefault(x => x.Id == previous);
                     _selectedCurrency = _items.FirstOrDefault(x => x.Currency == previousCurrency)
                         ?? Currency("RUB") ?? Currency("TC");
                     if (_category.Length > 0 && !_categories.Any(c => c.Id == _category)) _category = "";
                     RefreshResults();
-                    Status("Drag an item into your main stash, or select a delivery option.", true);
+                    Status("Use Gear for direct stash delivery, or Messenger from any supported menu.", true);
                 }
             }
             catch (Exception ex)
@@ -178,12 +193,13 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
                     else{_restartRequired=true;Status(syncError);}
                 }
                 else Status(reply.Message,reply.Ok);
+                TrackReceipt(reply);
                 _pending=null;_pendingTarget=null;
             }
             catch (Exception ex)
             {
                 log.LogError("Delivery receipt unavailable: " + ex);
-                _deliveryUncertain = true;
+                _deliveryUncertain = true;_bulkSending=false;
                 Status(_pendingTarget!=null?"No stash receipt. Retry the same request or restart; do not move items.":"No receipt. Check Messenger and balance before retrying.");
             }
         }
@@ -202,7 +218,8 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         {
             RequestId = Guid.NewGuid().ToString("N"),
             ServerInstance = _instance,
-            ItemId = item.Id,
+            ItemId = item.Assembly?[0].Template??item.Id,
+            Assembly=item.Assembly,
             Quantity = n,
             FoundInRaid = fir,
             Drop=target?.Order
@@ -214,7 +231,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
     private ItemCard? Currency(string code) => _items.FirstOrDefault(i => i.Currency == code);
     private void RefreshResults()
     {
-        _results = Protocol.Filter(_items.Where(i => i.Currency.Length == 0).ToArray(), _category, _query);
+        _results = Protocol.Filter((_section==Section.Favorites?FavoriteCards():_items.AsEnumerable()).Where(i=>i.Currency.Length==0).ToArray(), _category, _query);
         _page = 0;
         if (_selected != null && !_results.Any(i=>i.Id==_selected.Id)) _selected = null;
     }
@@ -227,57 +244,79 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         {
             GUI.depth=-10000;GUI.enabled=true;GUI.color=GUI.backgroundColor=GUI.contentColor=Color.white;
             GUI.matrix=Matrix4x4.TRS(new Vector3(_x,_y,0),Quaternion.identity,new Vector3(_scale,_scale,1));
-            RectFill(new Rect(4,5,W,H),new Color(0,0,0,.40f));
-            RectFill(new Rect(0,0,W,H),Dark);Outline(new Rect(0,0,W,H),Edge);
-            Header();
-            if(_currencyTab)Currencies();else Catalogue();
-            Detail(_currencyTab?_selectedCurrency:_selected);
+            // Soft, three-layer shadow: no per-frame texture allocations.
+            Rounded(new Rect(-6,-3,W+12,H+14),new Color(0,0,0,.12f),20);
+            Rounded(new Rect(-3,0,W+6,H+10),new Color(0,0,0,.18f),18);
+            Rounded(new Rect(0,3,W,H+4),new Color(0,0,0,.28f),16);
+            Rounded(new Rect(0,0,W,H),new Color(Dark.r,Dark.g,Dark.b,Plugin.Opacity.Value),14);
+            Header();Sidebar();
+            var shell=GUI.matrix;
+            GUI.matrix=shell*Matrix4x4.TRS(new Vector3(BodyX,0,0),Quaternion.identity,Vector3.one);
+            Label(new Rect(16,76,688,30),_section==Section.Cart?"Delivery cart":_section==Section.Character?"Character progression":_section.ToString(),21,Ink,bold:true);
+            if(Runner.CurrentScreen()==EFT.UI.Screens.EEftScreenType.EditBuild&&
+                Button(new Rect(448,76,256,32),"Queue missing build parts","primary",enabled:CanOrder&&!_bulkSending,font:12))
+                QueueMissingBuildParts();
+            bool dialog=_inspect!=null;
+            if(dialog)GUI.enabled=false;
+            if(ItemSection)
+            {
+                if(_currencyTab)Currencies();else Catalogue();
+                Detail(_currencyTab?_selectedCurrency:_selected);
+            }
+            else switch(_section)
+            {
+                case Section.Character:CharacterPanel();break;
+                case Section.Cart:CartPanel();break;
+                case Section.Loadouts:LoadoutPanel();break;
+                case Section.History:HistoryPanel();break;
+                case Section.Settings:SettingsPanel();break;
+            }
+            GUI.enabled=true;
             Footer();
-            if(_categoriesOpen&&!_currencyTab)CategoryPicker();
+            if(NativeFavoriteActive&&_section==Section.Favorites&&IsFavoriteDropPoint(ScreenMouse))
+                Label(new Rect(294,151,408,22),"Release stash item to save favorite",12,AccentText,bold:true,center:true);
+            if(_categoriesOpen&&!_currencyTab&&ItemSection)CategoryPicker();
+            if(_inspect!=null)Inspection();
+            GUI.matrix=shell;
             var e=Event.current;
             if(e!=null&&e.type==EventType.MouseDown&&e.button==0&&!Locked)
             {
                 if(new Rect(W-25,H-25,25,25).Contains(e.mousePosition)){_resizing=true;_startScale=_scale;_press=ScreenMouse;e.Use();}
-                else if(new Rect(0,0,460,58).Contains(e.mousePosition)){_moving=true;_press=ScreenMouse;_startWindow=new Vector2(_x,_y);GUI.FocusControl(null);e.Use();}
+                else if(new Rect(0,0,555,64).Contains(e.mousePosition)){_moving=true;_press=ScreenMouse;_startWindow=new Vector2(_x,_y);GUI.FocusControl(null);e.Use();}
             }
             if(e!=null&&e.isMouse&&PhysicalRect.Contains(ScreenMouse))e.Use();
             if(_dragging&&_candidate!=null)
             {
                 GUI.matrix=Matrix4x4.identity;
                 var m=ScreenMouse;var r=new Rect(m.x+12,m.y+12,190,92);
-                RectFill(r,Panel);Outline(r,Accent);
+                Surface(r,Panel,Accent,10);
                 DrawIcon(new Rect(r.x+5,r.y+4,58,56),_candidate);
                 Label(new Rect(r.x+68,r.y+6,115,53),_candidate.ShortName.Length>0?_candidate.ShortName:_candidate.Name,13,Ink,bold:true,wrap:true,top:true);
-                Label(new Rect(r.x+8,r.y+62,174,25),_rotate?"Rotated • R to turn":"Drop in stash • R to turn",11,AccentText,center:true);
+                string hint=_candidate.Currency.Length==0&&OverFavorites(m)?"Release to save favorite":
+                    _candidate.Currency.Length==0?"Favorites or stash • R to turn":_rotate?"Rotated • R to turn":"Drop in stash • R to turn";
+                Label(new Rect(r.x+8,r.y+62,174,25),hint,10,AccentText,center:true);
             }
         }
         finally{GUI.matrix=matrix;GUI.depth=depth;GUI.color=color;GUI.enabled=enabled;GUI.backgroundColor=bg;GUI.contentColor=content;}
     }
     private void Header()
     {
-        RectFill(new Rect(0,0,W,100),Panel);
-        RectFill(new Rect(0,0,W,2),AccentFill);
-        RectFill(new Rect(16,14,36,36),AccentFill);
-        RectFill(new Rect(16,14,36,1),Accent);
-        Label(new Rect(16,14,36,36),"V",25,Ink,bold:true,center:true);
-        Label(new Rect(63,9,382,32),"V's Quartermaster",23,Ink,bold:true);
-        Label(new Rect(64,39,381,16),_ready?_profile+"  /  Local inventory":"Local inventory",11,Muted);
-
-        var balance=new Rect(456,10,122,44);
-        RectFill(balance,Inset);Outline(balance,Edge);
-        Label(new Rect(465,13,28,37),"TC",11,AccentText,bold:true);
-        Label(new Rect(493,12,76,39),_ready?Protocol.Number(_tarcoins):"—",15,Ink,bold:true,center:true);
-        if(Button(new Rect(586,15,72,34),"Refresh",enabled:!Busy&&!_deliveryUncertain&&!_restartRequired,font:11))LoadCatalog();
-        if(Button(new Rect(666,15,38,34),"×",enabled:!Locked,font:19))Close();
-
-        RectFill(new Rect(16,61,688,1),Edge);
-        if(Button(new Rect(16,66,136,32),"Items",_currencyTab?"tab":"tabOn",font:14)){_currencyTab=false;_candidate=null;}
-        if(Button(new Rect(158,66,136,32),"Currency",_currencyTab?"tabOn":"tab",font:14)){_currencyTab=true;_categoriesOpen=false;_candidate=null;}
-        RectFill(new Rect(_currencyTab?158:16,97,136,2),Accent);
-        Label(new Rect(306,67,398,28),"Drag title to move   /   F8 to close",11,Muted,center:true);
-        RectFill(new Rect(0,99,W,1),Edge);
+        Rounded(new Rect(5,5,W-10,63),Panel,11);
+        Rounded(new Rect(15,13,44,44),AccentFill,12);
+        Rounded(new Rect(19,15,36,2),Accent,1);
+        Label(new Rect(15,13,44,44),"V",28,Ink,bold:true,center:true);
+        Label(new Rect(72,10,430,31),"V's Quartermaster",24,Ink,bold:true);
+        Label(new Rect(73,40,420,17),_ready?_profile+"  •  Local inventory": "Local inventory",12,Muted);
+        var balance=new Rect(565,12,142,46);
+        Surface(balance,Inset,Edge,9);
+        Label(new Rect(575,14,30,40),"TC",11,AccentText,bold:true);
+        Label(new Rect(607,13,90,42),_ready?Protocol.Number(_tarcoins):"—",16,Ink,bold:true,center:true);
+        if(Button(new Rect(715,17,86,36),"Refresh",enabled:!Busy&&!_deliveryUncertain&&!_restartRequired,font:12))
+        {if(_section==Section.Character)LoadCharacter();else LoadCatalog();}
+        if(Button(new Rect(809,17,40,36),"×",enabled:!Locked,font:19))Close();
+        Rounded(new Rect(17,66,W-34,2),AccentFill,1);
     }
-    private string NameOf(string id)=>_categories.FirstOrDefault(x=>x.Id==id)?.Name??"All categories";
+    private string NameOf(string id){var name=_categories.FirstOrDefault(x=>x.Id==id)?.Name;return string.IsNullOrWhiteSpace(name)?"Other items":name;}
     private string CategoryName=>_category.Length==0?"All categories":NameOf(_category);
     private string ParentOf(string id)=>_categories.FirstOrDefault(x=>x.Id==id)?.ParentId??"";
     private bool HasChildren(string id)=>_categories.Any(c=>c.ParentId==id);
@@ -293,18 +332,23 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         }
         var breadcrumb=_category.Length==0?"All items":CategoryName;
         if(_category.Length>0&&ParentOf(_category).Length>0)breadcrumb=NameOf(ParentOf(_category))+" / "+CategoryName;
-        Label(new Rect(16,151,500,22),_ready?breadcrumb:"Catalogue",12,Ink,bold:true);
+        Label(new Rect(16,151,500,22),_ready?(_section==Section.Favorites?"Favorites / "+breadcrumb:breadcrumb):"Catalogue",12,Ink,bold:true);
         if(_ready)Label(new Rect(526,151,178,22),Protocol.Number(_results.Length)+" items",12,Muted,center:true);
         if(!_ready){Empty(new Rect(16,177,688,354),"Catalogue unavailable","Start SPT with both Quartermaster modules installed.");return;}
-        if(_results.Length==0){Empty(new Rect(16,177,688,354),"No matching items","Try a different search.");return;}
+        if(_results.Length==0){Empty(new Rect(16,177,688,354),"No matching items",_section==Section.Favorites?"Drag from Catalogue or your game stash onto Favorites.":"Try a different search.");return;}
         const int per=12;
-        int pages=Math.Max(1,(_results.Length+per-1)/per);_page=Math.Clamp(_page,0,pages-1);
+        int last=Math.Max(0,(_results.Length+3)/4-3);_page=Math.Clamp(_page,0,last);
+        var e=Event.current;
+        if(_inspect==null&&!_categoriesOpen&&e.type==EventType.ScrollWheel&&new Rect(16,177,688,308).Contains(e.mousePosition))
+        {_page=Math.Clamp(_page+Math.Sign(e.delta.y),0,last);e.Use();}
         for(int i=0;i<per;i++)
         {
-            int idx=_page*per+i;if(idx>=_results.Length)break;
+            int idx=_page*4+i;if(idx>=_results.Length)break;
             Tile(new Rect(16+(i%4)*173,177+(i/4)*104,169,100),_results[idx],false);
         }
-        Pager(16,494,688,_page,pages,p=>_page=p);
+        if(Button(new Rect(246,494,40,33),"‹",enabled:_page>0,font:22))_page=Math.Max(0,_page-3);
+        Label(new Rect(292,494,136,33),(_page*4+1)+"–"+Math.Min(_results.Length,_page*4+12)+" / "+_results.Length,12,Muted,center:true);
+        if(Button(new Rect(434,494,40,33),"›",enabled:_page<last,font:22))_page=Math.Min(last,_page+3);
     }
     private void CategoryPicker()
     {
@@ -312,9 +356,9 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         if(Event.current.type==EventType.MouseDown&&!panel.Contains(Event.current.mousePosition)
             &&!new Rect(422,112,282,35).Contains(Event.current.mousePosition))
         {_categoriesOpen=false;return;}
-        RectFill(new Rect(panel.x+4,panel.y+4,panel.width,panel.height),new Color(0,0,0,.42f));
-        RectFill(panel,Panel);Outline(panel,Edge);
-        RectFill(new Rect(panel.x,panel.y,panel.width,2),Accent);
+        Rounded(new Rect(panel.x+3,panel.y+5,panel.width,panel.height),new Color(0,0,0,.42f),12);
+        Surface(panel,Panel,Edge,11);
+        Rounded(new Rect(panel.x+12,panel.y+4,panel.width-24,2),Accent,1);
         if(_categoryBrowse.Length>0)
         {
             if(Button(new Rect(380,154,42,30),"‹",font:20))
@@ -348,31 +392,43 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
     private void Tile(Rect r,ItemCard item,bool currency)
     {
         bool selected=(currency?_selectedCurrency:_selected)?.Id==item.Id;
-        bool hover=r.Contains(Event.current.mousePosition)&&!_categoriesOpen;
-        RectFill(r,selected?Selected:hover?Control:Card);
+        bool hover=r.Contains(Event.current.mousePosition)&&!_categoriesOpen&&_inspect==null;
+        Surface(r,selected?Selected:hover?Control:Card,selected?Accent:hover?AccentText:Edge,9);
         float iconH=r.height-42;
         var imageArea=new Rect(r.x+5,r.y+5,r.width-10,iconH);
-        RectFill(imageArea,Inset);
-        Outline(r,selected?Accent:hover?AccentText:Edge);
-        if(selected)RectFill(new Rect(r.x,r.y,3,r.height),Accent);
+        Rounded(imageArea,Inset,6);
+        if(selected)Rounded(new Rect(r.x+3,r.y+10,3,r.height-20),Accent,1.5f);
+        if(!currency&&_inspect==null&&!_categoriesOpen)
+        {
+            var star=new Rect(r.x+r.width-27,r.y+5,22,22);
+            if(hover&&Event.current.type==EventType.MouseDown&&Event.current.button==0&&star.Contains(Event.current.mousePosition))
+            {Favorite(item);Event.current.Use();return;}
+        }
         if(hover&&Event.current.type==EventType.MouseDown&&!Locked&&(Event.current.button==0||Event.current.button==1))
         {
             if(currency){if(_selectedCurrency?.Id!=item.Id)_currencyAmount=DefaultAmount(item.Currency).ToString();_selectedCurrency=item;}
             else{if(_selected?.Id!=item.Id)_amount="1";_selected=item;}
             GUI.FocusControl(null);
-            if(CanOrder&&Event.current.button==0&&item.Currency!="TC"){_candidate=item;_press=ScreenMouse;_rotate=false;}
+            if(Event.current.button==1){_inspect=item;_candidate=null;}
+            else if(item.Currency!="TC"&&(CanOrder||item.Currency.Length==0&&_ready)){_candidate=item;_press=ScreenMouse;_rotate=false;}
             Event.current.Use();
         }
         DrawIcon(new Rect(imageArea.x+4,imageArea.y+2,imageArea.width-8,imageArea.height-4),item);
         if(item.IsPreset)
         {
-            RectFill(new Rect(r.x+8,r.y+8,49,15),Selected);
-            Label(new Rect(r.x+8,r.y+8,49,15),"PRESET",9,AccentText,bold:true,center:true);
+            Rounded(new Rect(r.x+8,r.y+8,49,15),Selected,4);
+            Label(new Rect(r.x+8,r.y+8,49,15),item.Assembly!=null?"BUILD":"PRESET",9,AccentText,bold:true,center:true);
         }
         else if(item.StackSize>1&&item.Currency!="TC")
         {
-            RectFill(new Rect(r.x+8,r.y+8,54,15),Panel);
+            Rounded(new Rect(r.x+8,r.y+8,54,15),Panel,4);
             Label(new Rect(r.x+10,r.y+8,50,15),"×"+item.StackSize,10,Muted);
+        }
+        if(!currency)
+        {
+            var star=new Rect(r.x+r.width-27,r.y+5,22,22);
+            Rounded(star,IsFavorite(item)?Selected:Inset,5);
+            Label(star,IsFavorite(item)?"★":"☆",17,IsFavorite(item)?AccentText:Muted,center:true);
         }
         Label(new Rect(r.x+8,r.y+iconH+9,r.width-16,32),item.Name,12,Ink,bold:selected,wrap:true,top:true);
     }
@@ -404,7 +460,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         for(int i=0;i<4;i++)
         {
             var item=Currency(codes[i]);float x=16+(i%2)*348,y=115+(i/2)*206;
-            RectFill(new Rect(x,y,340,198),Panel);Outline(new Rect(x,y,340,198),Edge);
+            Surface(new Rect(x,y,340,198),Panel,Edge,10);
             if(item==null){Label(new Rect(x,y,340,150),codes[i]+" unavailable",15,Muted,center:true);continue;}
             Tile(new Rect(x+8,y+8,324,113),item,true);
             Label(new Rect(x+12,y+126,316,22),item.Currency=="TC"?"Balance: "+Protocol.Number(_tarcoins):"Drag to stash or send to Messenger",12,Muted,center:true);
@@ -416,13 +472,13 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
     }
     private void Detail(ItemCard? item)
     {
-        RectFill(new Rect(16,537,688,101),Panel);Outline(new Rect(16,537,688,101),Edge);
-        if(item!=null)RectFill(new Rect(16,537,3,101),AccentFill);
+        Surface(new Rect(16,537,688,101),Panel,Edge,10);
+        if(item!=null)Rounded(new Rect(19,548,3,79),AccentFill,1.5f);
         if(item==null){Label(new Rect(28,547,664,78),"Select an item or drag its card into your stash.",16,Muted,center:true);return;}
         bool currency=item.Currency.Length>0,tc=item.Currency=="TC";
         var amount=currency?_currencyAmount:_amount;
         Label(new Rect(28,542,410,28),item.Name,15,Ink,bold:true);
-        Label(new Rect(446,542,246,28),tc?"Credits balance":item.IsPreset?"Default preset":$"{item.Width} × {item.Height}   /   Stack {item.StackSize}",11,AccentText,center:true);
+        Label(new Rect(446,542,246,28),tc?"Credits balance":item.Assembly!=null?(item.Assembly.Length-1)+" attached parts":item.IsPreset?"Default preset":$"{item.Width} × {item.Height}   /   Stack {item.StackSize}",11,AccentText,center:true);
         int step=currency?DefaultAmount(item.Currency):1;
         if(Button(new Rect(28,576,31,34),"−",enabled:CanOrder,font:18))amount=Math.Max(1,(Protocol.TryAmount(amount,out var n)?n:1)-step).ToString();
         amount=Field(new Rect(64,576,98,34),amount,"Qty",true,CanOrder);
@@ -430,19 +486,21 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         if(currency)_currencyAmount=amount;else _amount=amount;
         bool valid=Protocol.TryAmount(amount,out var qty);string? validation=valid?Protocol.ValidateAmount(item,qty,_tarcoins):"Enter a valid quantity.";
         if(!currency){var old=GUI.enabled;GUI.enabled=CanOrder;_fir=GUI.Toggle(new Rect(205,576,127,34),_fir," Found in raid",Style("toggle",11));GUI.enabled=old;}
-        if(!tc&&Button(new Rect(337,576,150,34),"Auto-place","primary",enabled:CanOrder&&validation==null&&Protocol.EstimateStacks(item,qty)<=Protocol.MaxDirectStacks,font:13))
+        if(!tc&&Button(new Rect(337,576,150,34),"Auto-place","primary",enabled:CanOrder&&Runner.CurrentScreen()==EFT.UI.Screens.EEftScreenType.Inventory&&!Runner.IsHideout()&&validation==null&&Protocol.EstimateStacks(item,qty)<=Protocol.MaxDirectStacks,font:13))
         {
             if(NativeStash.TryCurrent(out var target,out var error))Send(item,amount,!currency&&_fir,target);
             else Status(error);
         }
         if(Button(new Rect(tc?337:494,576,tc?355:198,34),tc?"Add TarCoins":"Send to Messenger",tc?"primary":"button",enabled:CanOrder&&validation==null,font:13))
             Send(item,amount,!currency&&_fir);
-        Label(new Rect(28,614,664,18),validation??(tc?"TarCoins are a balance, not a physical stash item.":$"{Protocol.Number((double)Protocol.EstimateStacks(item,qty))} stack(s)  •  Drag to a free cell or use Auto-place"),11,validation!=null?Red:Muted);
+        Label(new Rect(28,614,tc?664:480,18),validation??(tc?"TarCoins are a balance, not a physical stash item.":$"{Protocol.Number((double)Protocol.EstimateStacks(item,qty))} stack(s)  •  Right-click to inspect"),11,validation!=null?Red:Muted);
+        if(!tc&&Button(new Rect(558,612,134,24),"+ Add to cart",enabled:CanOrder&&validation==null&&!_bulkSending,font:11))
+            AddCart(item,amount,!currency&&_fir);
     }
     private void Footer()
     {
-        RectFill(new Rect(0,646,W,54),Panel);RectFill(new Rect(0,646,W,1),Edge);
-        RectFill(new Rect(16,665,7,7),Busy?AccentText:_statusGood?Green:Red);
+        Rounded(new Rect(5,646,BodyW-10,49),Panel,10);RectFill(new Rect(16,645,BodyW-32,1),Edge);
+        Rounded(new Rect(16,665,7,7),Busy?AccentText:_statusGood?Green:Red,3.5f);
         Label(new Rect(31,650,_deliveryUncertain?402:645,43),_status,12,Busy?AccentText:_statusGood?Green:Ink,wrap:true);
         if(_deliveryUncertain)
         {
@@ -452,21 +510,21 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
             {
                 if(_pendingTarget!=null){_restartRequired=true;Status("Restart the game before moving items. Delivery may already be saved.");}
                 else Status("Pending receipt cleared. Verify delivery before sending again.");
-                _pending=null;_pendingTarget=null;_deliveryUncertain=false;
+                _pending=null;_pendingTarget=null;_pendingLine=null;_bulkSending=false;_deliveryUncertain=false;
             }
         }
         // The small diagonal corner grip is the resize handle.
         for(int i=0;i<3;i++)
         {
             int length=4+4*i;
-            RectFill(new Rect(W-3-length,H-3, length,1),Muted);
-            RectFill(new Rect(W-3,H-3-length,1,length),Muted);
+            RectFill(new Rect(BodyW-3-length,H-3,length,1),Muted);
+            RectFill(new Rect(BodyW-3,H-3-length,1,length),Muted);
         }
     }
 
     private void Empty(Rect rect,string headline,string message)
     {
-        RectFill(rect,Card);
+        Rounded(rect,Card,10);
         Label(new Rect(rect.x+16,rect.y+rect.height*.40f-20,rect.width-32,30),headline,17,Ink,center:true,bold:true);
         Label(new Rect(rect.x+22,rect.y+rect.height*.40f+15,rect.width-44,100),message,13,Muted,center:true,wrap:true,top:true);
     }
@@ -487,12 +545,15 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         GUI.color=previous;
     }
 
-    private static void Outline(Rect r,Color color)
+    private static void Rounded(Rect r,Color color,float radius)
     {
-        RectFill(new Rect(r.x,r.y,r.width,1),color);
-        RectFill(new Rect(r.x,r.yMax-1,r.width,1),color);
-        RectFill(new Rect(r.x,r.y,1,r.height),color);
-        RectFill(new Rect(r.xMax-1,r.y,1,r.height),color);
+        if(Event.current.type!=EventType.Repaint)return;
+        GUI.DrawTexture(r,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,0,radius);
+    }
+    private static void Surface(Rect r,Color fill,Color edge,float radius)
+    {
+        Rounded(r,edge,radius);
+        Rounded(new Rect(r.x+1,r.y+1,r.width-2,r.height-2),fill,Mathf.Max(0,radius-1));
     }
 
     private GUIStyle Style(string kind,int font=14,Color? color=null,bool bold=false,bool center=false,bool wrap=false,bool top=false)
@@ -528,7 +589,7 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
             s.hover.background=Texture(hoverColor);
             s.active.background=Texture(Color.Lerp(baseColor,Accent,.25f));
             s.focused.background=Texture(hoverColor);
-            s.border=new RectOffset(0,0,0,0);
+            s.border=new RectOffset(8,8,8,8);
             if(kind=="primary")
             {
                 s.normal.textColor=Ink; s.hover.textColor=Ink; s.active.textColor=Ink; s.focused.textColor=Ink;
@@ -540,11 +601,24 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
 
     private Texture2D Texture(Color color)
     {
-        var texture=new Texture2D(1,1);
+        if(_buttonTextures.TryGetValue(color,out var cached)&&cached!=null)return cached;
+        // Cached anti-aliased nine-slice background. The radius stays constant
+        // for different button widths; no texture generation during repaint
+        // once a color has been seen.
+        const int size=19,radius=7;
+        var texture=new Texture2D(size,size,TextureFormat.RGBA32,false);
         texture.hideFlags=HideFlags.HideAndDontSave;
-        texture.SetPixel(0,0,color);
+        texture.wrapMode=TextureWrapMode.Clamp;
+        texture.filterMode=FilterMode.Bilinear;
+        for(int y=0;y<size;y++)for(int x=0;x<size;x++)
+        {
+            float dx=Mathf.Max(Mathf.Abs(x-(size-1)*.5f)-(size*.5f-radius),0);
+            float dy=Mathf.Max(Mathf.Abs(y-(size-1)*.5f)-(size*.5f-radius),0);
+            float alpha=Mathf.Clamp01(radius+.5f-Mathf.Sqrt(dx*dx+dy*dy));
+            texture.SetPixel(x,y,new Color(color.r,color.g,color.b,color.a*alpha));
+        }
         texture.Apply();
-        _textures.Add(texture);
+        _textures.Add(texture);_buttonTextures[color]=texture;
         return texture;
     }
 
@@ -559,23 +633,26 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
         {
             var clicked=GUI.Button(rect,text,Style(kind,font,kind=="tabOn"?AccentText:Ink,
                 bold:kind=="primary"||kind=="tabOn",center:kind!="row"&&kind!="rowOn"));
-            if(Event.current.type==EventType.Repaint&&kind!="tab"&&kind!="tabOn")
-                Outline(rect,kind=="primary"&&enabled?Accent:kind=="rowOn"?AccentFill:Edge);
+            // The rounded nine-slice already supplies the background. Draw
+            // only a restrained accent on selected/primary controls.
+            if(kind=="primary"&&enabled)
+                Rounded(new Rect(rect.x+9,rect.y+rect.height-3,rect.width-18,2),Accent,1);
             return clicked;
         }
         finally { GUI.enabled=was; }
     }
 
-    private string Field(Rect rect,string value,string hint,bool integer=false,bool enabled=true)
+    private string Field(Rect rect,string value,string hint,bool integer=false,bool enabled=true,string? controlId=null)
     {
         var was=GUI.enabled;
         GUI.enabled=was&&enabled;
         try
         {
-            string control=integer?"qm-quantity":"qm-search";
+            string control=controlId??(integer?"qm-quantity":"qm-search");
             GUI.SetNextControlName(control);
             var next=GUI.TextField(rect,value,integer?10:80,Style("field",15,Ink,center:integer));
-            Outline(rect,GUI.GetNameOfFocusedControl()==control?Accent:Edge);
+            if(GUI.GetNameOfFocusedControl()==control)
+                Rounded(new Rect(rect.x+8,rect.y+rect.height-3,rect.width-16,2),Accent,1);
             if (next.Length==0) Label(new Rect(rect.x+12,rect.y,rect.width-24,rect.height),hint,13,Muted,center:integer);
             return integer ? new string(next.Where(c=>c is >= '0' and <= '9').ToArray()) : next;
         }
@@ -587,9 +664,9 @@ internal sealed class Overlay(ManualLogSource log) : IDisposable
     {
         foreach (var t in _textures) if (t!=null) UnityEngine.Object.Destroy(t);
         _textures.Clear();
-        _styles.Clear();
+        _styles.Clear();_buttonTextures.Clear();
         _icons.Clear();
     }
 
-    public void Dispose()=>ResetVisuals();
+    public void Dispose(){SelectionCompatibility.Visible=false;NativeFavoriteDrag.Clear();EndNativeFavorite();ResetVisuals();}
 }

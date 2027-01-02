@@ -35,7 +35,7 @@ internal sealed class IconCache
             _nextRequest=Time.unscaledTime+.12f;
             try
             {
-                var item=card.IsPreset?factory.GetPresetItem(card.Id):null;
+                var item=card.Assembly!=null?AssemblyCapture.Preview(card.Assembly):card.IsPreset?factory.GetPresetItem(card.Id):null;
                 item??=factory.CreateAndFillItem(new MongoID(card.Id));
                 if(item==null)throw new InvalidOperationException("No item created");
                 var icon=ItemViewFactory.LoadItemIcon(item,1,false);

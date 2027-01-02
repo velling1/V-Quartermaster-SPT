@@ -12,8 +12,9 @@ internal sealed class PointerShield : IDisposable
     private RectTransform? _panel;
     public void Show(Rect r,bool fullScreen)
     {
-        if(_host==null)
+        if(_host==null||_panel==null)
         {
+            if(_host!=null)UnityEngine.Object.Destroy(_host);
             _host=new GameObject("Quartermaster.PointerShield");
             UnityEngine.Object.DontDestroyOnLoad(_host);
             var canvas=_host.AddComponent<Canvas>();

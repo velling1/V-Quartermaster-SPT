@@ -34,10 +34,10 @@ internal static class NativeStash
     internal static bool TryCurrent(out Target? target,out string error)
     {
         target=null;
-        error="Open the Gear tab with your PMC stash visible.";
+        error="Open the main Gear tab for direct stash delivery, or use Messenger here.";
         try
         {
-            if(Runner.IsRaidActive())return false;
+            if(Runner.IsRaidActive()||Runner.IsHideout()||Runner.CurrentScreen()!=EFT.UI.Screens.EEftScreenType.Inventory)return false;
             var screen=UnityEngine.Object.FindFirstObjectByType<InventoryScreen>();
             if(screen==null || !screen.gameObject.activeInHierarchy || screen.CurrentTab!=EInventoryTab.Gear || screen._isInventoryBlocked) return false;
             var profile=screen._profile;
@@ -104,7 +104,8 @@ internal static class NativeStash
             var handler=target.Handler;
             var profile=handler._profile;
             var stash=profile?.Inventory?.Stash;
-            if(stash==null||stash.Id!=target.StashId||Runner.IsRaidActive())return false;
+            if(stash==null||stash.Id!=target.StashId||Runner.IsRaidActive()||Runner.IsHideout())return false;
+            if(!TryCurrent(out var current,out _)||current==null||current.Handler.Pointer!=handler.Pointer)return false;
             using var doc=JsonDocument.Parse(reply.StashItemsJson);
             var values=doc.RootElement.EnumerateArray().ToArray();
             if(values.Length==0)return false;
