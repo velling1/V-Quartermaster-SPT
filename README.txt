@@ -1,7 +1,7 @@
-V'S QUARTERMASTER 0.3.3 — SPT 5.0.1
+V'S QUARTERMASTER 0.4.2 — SPT 5.0.1
 ================================
 Targets SPT 5.0.1, EFT client 1.3.5.1.48982, BepInEx 6 / IL2CPP.
-Graphite-and-crimson edition. A private, offline-only supply terminal for your local SPT PMC.
+Rounded graphite-and-crimson edition with sidebar navigation. A private, offline-only supply terminal for your local SPT PMC.
 Does not work in live EFT and is intentionally disabled during raids.
 
 INSTALL / UPGRADE
@@ -14,19 +14,48 @@ INSTALL / UPGRADE
    Merge the folders and overwrite ONLY the two Quartermaster DLLs:
    BepInEx\plugins\Quartermaster\Quartermaster.Client.dll
    SPT_Runtime\user\mods\Quartermaster\Quartermaster.Server.dll
-   Both are version 0.3.3 in this full release. Do not copy any dependencies or SPT core files.
-4. Start the server and verify it lists Quartermaster 0.3.3 (author: velling).
-5. Launch your offline PMC, open Character > Gear and press F8.
-   F8 or X closes the window. The cursor state no longer gates opening.
-   If a clinic/menu transition interrupts the UI, press F8 again to recover.
-   If it remains unavailable, check BepInEx/LogOutput.log for Quartermaster.
+   Both are version 0.4.2 in this full release. Do not copy any dependencies or SPT core files.
+4. Start the server and verify it lists Quartermaster 0.4.2 (author: velling).
+5. Launch your offline PMC and press F8 in the main menu, Gear, traders
+   or hideout. F8 or X closes the window. The hideout has its own game
+   lifecycle and is no longer treated as an active raid.
+   Screen transitions reset transient UI and pointer resources while
+   preserving pending delivery receipts. If opening fails, check
+   BepInEx/LogOutput.log for "Quartermaster key ignored" or UI errors.
+   In the hideout, the cursor is released while the window is open.
+   Direct placement is restricted to the active main Gear stash.
+   Use Messenger or Add TarCoins from traders and the hideout.
 
 CONTROLS
 --------
 Move: hold the title bar and drag.
 Resize: drag the bottom-right corner; the window scales proportionally.
 The window's position and size are saved in the BepInEx plugin config.
-Search and use the category picker to find items. Browse with arrow buttons.
+Search and use the category picker to find items. Scroll the catalogue with
+the mouse wheel, or browse with arrow buttons. Star a card to save it to
+Favorites, or drag a catalogue card onto the Favorites sidebar tab. You can
+also drag a real item from the main Gear stash (including stash containers)
+onto the Favorites sidebar tab or the open Favorites grid. Release to save
+its catalogue template for ordinary items. For items with attachment slots,
+including weapons, helmets and plate carriers, the mod saves the exact slot
+tree (including nested attachments and plates) as a separate Build favorite.
+Different layouts of the same item are saved separately. The original item
+stays in place. The native drop explicitly invokes drag cancellation and
+checks the source view for a stale drag state after normal cleanup.
+Saved builds can be delivered assembled through the cart, Messenger,
+auto-place or direct stash drop (up to 20 copies per request). Saved builds
+retain attachment templates, not wear, loaded ammunition, loose items in
+containers, or settings such as sight zero. Previously saved base-template
+favorites cannot recover attachments retroactively; drag the original again.
+Repeat drops do not remove favorites. If a mod removes a required template
+or slot, the server refuses that build rather than delivering a default.
+Right-click a card to inspect catalogue metadata and item size.
+Unlabeled flare-only categories are named Signal Flares.
+Selection-box compatibility: the mod optionally patches the start-of-selection
+hit test of MultiSelect and UI Fixes so a click inside Quartermaster does not
+begin a stash selection rectangle. Normal clicks outside remain unchanged.
+If the box still appears, look for "Quartermaster selection-box compatibility"
+in BepInEx/LogOutput.log and send the relevant log lines.
 Select Gear, Weapons, Attachments or another root to show its actual handbook
 subcategories. Click a group with an arrow to drill further down; use the
 back arrow to return. 'All [category]' includes every descendant. Counts are
@@ -47,6 +76,51 @@ If it persists, send BepInEx/LogOutput.log; don't delete your stash or profile.
 The server uses real assembled default presets and checks actual dimensions.
 If the native inventory updater isn't detected, try moving an existing item
 or reopening Gear. If that still fails, use Send to Messenger instead.
+
+WEAPON BUILD EDITOR
+-------------------
+Open the game's Edit Build screen, complete your desired weapon build,
+then open Quartermaster (F8 by default). Click Queue missing build parts.
+Quartermaster reads the game's native missing-build-items list and queues
+only attachment templates, accounting for already installed mods and
+quantities already in the cart. Unavailable templates are reported; the
+weapon body itself is not added. The button does not buy, assemble or deliver
+anything automatically. Review the cart and use its normal delivery button.
+
+CART, LOADOUTS AND SETTINGS
+---------------------------
+Use + Add to cart on the selected item. Deliver all sends one line at a time
+via Messenger. It stops on an uncertain or rejected receipt; do not resend
+until you have verified Messenger. Closing the menu stops the queue after
+the current request. TarCoins use the dedicated balance button instead.
+Save a named cart as a loadout, then load it into the cart later. A loadout is
+a repeatable item list, not an automatically equipped or assembled kit.
+Favorites and named loadouts persist in the existing BepInEx config. History
+shows successful deliveries for the current client session.
+Settings lets you select the menu key, adjust background opacity and resize
+the window. Escape cancels key capture.
+
+CHARACTER PROGRESSION
+---------------------
+Open Character, then Skills, Traders or Hideout. The server provides the XP
+thresholds and skill data for this profile. Set XP directly or enter a target
+level and choose Set level from XP table. Click a skill's progress bar or use
+the +/- or 51 buttons; Max all sets existing skills to Elite.
+Trader loyalty and standing can be edited; SPT may adjust requirements.
+Hideout upgrades are upgrade-only; SPT performs normal upgrade completion.
+Apply changes, then Confirm & save. The server validates edits, checks for
+changes since the snapshot and copies the current profile into:
+  SPT_Runtime\user\quartermaster-backups
+before using SPT's ProfileEditorService to save and notify the running client.
+If backup creation fails, the edit is cancelled. Close/reopen Character or
+restart the game if the vanilla screen does not update. Do not retry an
+unconfirmed save until restarting and checking the profile. Test with a
+disposable profile and make your own backup before the first use.
+To restore a backup manually: close game, launcher and server; copy the
+backup back to user/profiles using its original profile ID only (the 24 hex
+characters before the first hyphen), overwriting that profile's .json.
+This version does not contain a quest editor, weapon mastery editor or
+automatic equipment/loadout placement.
 
 CURRENCY
 --------
@@ -75,7 +149,8 @@ SPT session. Catalogue and delivery requests include item template, quantity,
 optional found-in-raid flag and target stash coordinates; responses include
 the profile name, local balance and inventory updates. No external servers,
 analytics or telemetry are used by this mod.
-No direct JSON profile writes; the server uses SPT's profile save service.
+No direct JSON profile edits; the server uses SPT's profile save service.
+Progression backups are local copies of the saved profile; never share them.
 The server validates coordinates and stack limits, and deduplicates
 transport retries within the running server (old requests after restart
 are refused). Messenger max 500 stacks, TarCoins max 1,000,000 per request.
@@ -88,18 +163,26 @@ Close the game, launcher and server. Remove ONLY:
 Optional: BepInEx\config\com.mikkel.quartermaster.cfg.
 For pre-0.3.3 upgrades, the previous com.mikkel.quartermaster.client.cfg
 may also remain. To preserve old menu settings, with SPT closed and before
-first launching 0.3.3, rename the old file to com.mikkel.quartermaster.cfg
+first launching 0.3.3 or later, rename the old file to com.mikkel.quartermaster.cfg
 if the new file does not exist.
-Items/currency already delivered remain unless you restore a profile backup.
+Items/currency and progression already changed remain unless you restore a
+profile backup. Optional: keep or remove SPT_Runtime\user\quartermaster-backups
+after you no longer need the backups.
 
 TEST STATUS
 -----------
 Client and server built against SPT 5.0.1 public modding packages.
-47 automated checks cover the real SPT router with a simulated delivery
-backend, pure stash placement, category hierarchy, caps, retries, rotation and rejection logic.
+99 automated checks cover the real SPT delivery router with a simulated
+backend, stash placement, category hierarchy and flare naming, validation,
+retries, scene classification, character protocol, remote-route rejection,
+favorite drop geometry, build-cart quantity planning, saved assembly trees,
+slot uniqueness, quantity limits and request idempotency.
 No live game installation was available here. Native Unity drag/drop,
 icons, overlay input handling and game-side inventory synchronization
-still need an in-game test. Direct stash placement remains experimental.
+still need an in-game test. Progression save/notification and MultiSelect /
+UI Fixes compatibility, native stash favorites and the build editor's
+missing-parts import also require real in-game validation. Direct stash
+placement remains experimental.
 
 If launch or drop fails:
   Server: SPT_Runtime\user\logs\spt\spt*.log

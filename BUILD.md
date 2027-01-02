@@ -59,3 +59,63 @@ velling-Quartermaster and the server metadata is Quartermaster by velling.
 The in-game title remains V's Quartermaster. The protocol is unchanged.
 The BepInEx config filename changes to com.mikkel.quartermaster.cfg;
 see README.txt for optional migration of window/hotkey preferences.
+
+
+Version 0.3.4 distinguishes HideoutGame/HideoutGameWorld from raid instances
+using IL2CPP-aware casts. A confirmed menu screen can recover from a stale
+running game reference if no live raid world remains. Battle UI remains
+blocked. Transient GUI resources and pointer shields reset on screen change
+without losing in-flight orders. Direct placement still requires the live
+Gear stash and matching updater. Hideout cursor release is restored on close
+when remaining on the same screen. Rounded panels, soft shadows and cached
+nine-sliced control backgrounds replace the previous square UI.
+Protocol revision 3 and both GUIDs are unchanged.
+
+
+Version 0.4.0 uses protocol revision 4 (replace both DLLs). The sidebar
+keeps the movable/scalable original catalogue while adding favorites,
+scroll-by-row browsing, inspection, a sequential Messenger cart, saved
+cart lists, session history and hotkey/window settings. Favorites and
+lists are stored in BepInEx config. The optional SelectionStartPatch uses
+SPT ModulePatch to intercept only the MultiSelect.SelectionBox.IsClickable
+and UIFixes.DrawMultiSelect.IsBlocked/IsClickable start checks inside the
+window. It has no hard dependency on either mod.
+CharacterService uses the SPT 5.0.1 ProfileEditorService, validates a
+single-use snapshot, creates a local backup before saving, and relies on
+the built-in live profile change notifications. Character edits include
+XP/level, PMC skills, trader loyalty/standing and upgrade-only hideout
+levels. The test harness checks pure progression bounds, XP thresholds,
+wire format and loopback enforcement; real in-game edits and
+notifications have not been tested. Both modules target SPT 5.0.1 and
+retain the previous GUID.
+
+
+Version 0.4.1 adds drop-to-Favorites on the sidebar, including a hover
+highlight, idempotent addition and persistent favorites. Hit testing uses the
+same scaled, moved window geometry as the layout; the drop is handled before
+native stash delivery. The protocol is unchanged (revision 4).
+
+
+The native stash-to-Favorites path uses ItemView.OnBeginDrag and OnEndDrag
+to identify the actual stash item, and a narrow ProcessItem prefix to
+prevent the normal inventory transaction on the Favorites target while
+preserving vanilla cleanup. The main stash ancestry is checked. The
+weapon-build cart import uses EditBuildScreen.GetMissingBuildItems with
+the selected weapon body's installed mods, excludes the body and
+non-mod items, and subtracts already queued quantities. No game files
+are shipped. Both features compile against the pinned references; real
+in-game testing is still needed.
+
+Version 0.4.2 bumps the protocol to revision 5 and requires both updated
+DLLs. Native favorites explicitly call DragItemContext.DragCancelled when
+suppressing ProcessItem and run a scoped post-EndDrag source-state cleanup
+if needed. The saved assembly format is a bounded array of template IDs with
+parent indexes and named slots; no original inventory identifiers are stored.
+The server verifies slot filters, constructs independent trees with fresh IDs
+and generated Upd, then sends via native mail or the existing atomic stash
+placement. Client previews are reconstructed on detached items, never on
+the actual stash item. Generic slot capture includes armor plates. Loose
+container contents and loaded ammunition are not saved. Previous plain
+favorites and cart/loadout entries remain compatible. The 99 automated
+checks use a simulated backend for route behavior and validate saved
+assembly structural invariants, not native Unity drag cleanup itself.
