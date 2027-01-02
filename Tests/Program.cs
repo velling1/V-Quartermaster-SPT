@@ -1,3 +1,4 @@
+using Color = Spectre.Console.Color;
 using Spectre.Console;
 using System.Net;
 using System.Text.Json;
@@ -8,6 +9,8 @@ using Quartermaster.Server;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Utils;
+using SPTarkov.Server.Core.Helpers.Items;
+using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 
 var local = new DefaultHttpContext();
 local.Connection.RemoteIpAddress = IPAddress.Loopback;
@@ -179,7 +182,102 @@ Check(!(await Send(built with{Assembly=carrier})).Ok&&fake.Calls==callsBeforeBui
 Check(!(await Send(Order(body,1) with{Assembly=[new(plate,-1,"")]})).Ok,"assembly root must match requested template");
 Check(!(await Send(Order(body,21) with{Assembly=nested})).Ok,"saved build quantity limited");
 Check((await Send(Order(body,1) with{Assembly=carrier,Drop=new StashDrop("stash",0,0)})).Ok&&SavedAssembly.Same(fake.LastAssembly,carrier),"plate carrier layout passed through direct stash delivery");
-Console.WriteLine("All 99 checks passed.");
+// Exercise the real materializer, not just the simulated delivery backend.
+MongoId Id(string id)=>new(id);
+Slot MakeSlot(string parent,string name,HashSet<MongoId>? filters=null,bool patron=false,MongoId? plateId=null)=>
+    new(){Id=new MongoId(),Parent=Id(parent),Name=name,IsPatronSlot=patron,
+        Properties=new SlotProperties{Filters=[new SlotFilter{Filter=filters!,Plate=plateId}]}};
+TemplateItem MakeTemplate(string id,params Slot[] slots)=>new()
+    {Id=Id(id),Type="Item",Properties=new TemplateItemProperties{Slots=slots}};
+var rootTemplate=MakeTemplate(body,MakeSlot(body,"mod_mount",[]),MakeSlot(body,"front_plate",plateId:Id(plate)),
+    MakeSlot(body,"back_plate",[Id(plate)]));
+var mountTemplate=MakeTemplate(mount,MakeSlot(mount,"mod_scope",[Id(optic)],patron:true));
+var opticTemplate=MakeTemplate(optic);
+var plateTemplate=MakeTemplate(plate);
+var templates=new[]{rootTemplate,mountTemplate,opticTemplate,plateTemplate}.ToDictionary(x=>x.Id);
+var originalRoot=new Item{Id=new MongoId(),Template=Id(body)};
+var originalMount=new Item{Id=new MongoId(),Template=Id(mount),ParentId=originalRoot.Id.ToString(),SlotId="mod_mount"};
+var originalOptic=new Item{Id=new MongoId(),Template=Id(optic),ParentId=originalMount.Id.ToString(),SlotId="mod_scope"};
+var evidence=new AssemblyEvidence();
+evidence.Add([originalRoot,originalMount,originalOptic]);
+var nativeHelper=new ItemHelper(null!,null!,new RandomUtil(null!,null!),null!,null!,null!,null!,null!,null!);
+AssemblyMaterializer Builder(AssemblyEvidence proof,Func<MongoId,bool>? banned=null)=>
+    new(id=>templates.GetValueOrDefault(id),banned??(_=>false),(id,allowed)=>false,nativeHelper.GenerateUpdForItem,proof);
+bool Reject(AssemblyMaterializer materializer,AssemblyPart[] parts)
+{
+    try{materializer.Build(parts);return false;}
+    catch(InvalidAssemblyException){return true;}
+}
+var realBuilder=Builder(evidence);
+var result=realBuilder.Build(nested);
+Check(result.Count==3&&result[1].SlotId=="mod_mount"&&result[2].SlotId=="mod_scope","real builder accepts exact installed mount despite empty filter and non-ammo patron flag");
+Check(result[1].ParentId==result[0].Id.ToString()&&result[2].ParentId==result[1].Id.ToString(),"real builder preserves nested parent links");
+Check(result.All(x=>x.Upd?.StackObjectsCount==1&&x.Upd.SpawnedInSession==null),"real builder initializes item state");
+Check(result.Select(x=>x.Id).Intersect(new[]{originalRoot.Id,originalMount.Id,originalOptic.Id}).Count()==0,"real builder uses fresh IDs without touching the source");
+Check(realBuilder.Build(nested).Select(x=>x.Id).Intersect(result.Select(x=>x.Id)).Count()==0,"separate delivery copies use independent IDs");
+Check(originalMount.ParentId==originalRoot.Id.ToString()&&originalOptic.ParentId==originalMount.Id.ToString(),"original item tree stays intact");
+Check(realBuilder.Build([new(body,-1,""),new(mount,0,"MOD_MOUNT")])[1].SlotId=="mod_mount","case-insensitive lookup emits canonical slot ID");
+Check(Reject(realBuilder,[new(body,-1,""),new(mount,0,"mod_mount"),new(mount,0,"MOD_MOUNT")]),"canonical duplicate slots rejected");
+Check(Reject(Builder(new AssemblyEvidence()),nested),"unlisted mount without server evidence rejected");
+Check(Reject(realBuilder,[new(body,-1,""),new(optic,0,"mod_mount")]),"evidence cannot authorize a different child");
+Check(Reject(realBuilder,[new(body,-1,""),new(mount,0,"arbitrary_slot")]),"unknown slot rejected");
+Check(Reject(realBuilder,[new(mount,-1,""),new(mount,0,"mod_scope")]),"evidence cannot authorize a different parent or child");
+Check(Reject(Builder(evidence,id=>id==Id(mount)),nested),"prohibited template remains rejected despite evidence");
+Check(Reject(realBuilder,[new(body,-1,""),new("555555555555555555555555",0,"mod_mount")]),"removed template rejected");
+var plateResult=realBuilder.Build(carrier);
+Check(plateResult.Count==3&&plateResult[1].SlotId=="front_plate"&&plateResult[2].SlotId=="back_plate","real builder accepts Plate and Filter formats");
+rootTemplate.Properties.WeapFireType=[];
+Check(realBuilder.Build(nested)[0].Upd?.FireMode==null&&rootTemplate.Properties.WeapFireType.Count==0,"empty fire-mode list handled without changing server template");
+rootTemplate.Properties.WeapFireType=["single","fullauto"];
+Check(realBuilder.Build(nested)[0].Upd?.FireMode?.FireMode=="fullauto","nonempty fire-mode state initialized");
+rootTemplate.Properties.WeapFireType=["single"];
+Check(realBuilder.Build(nested)[0].Upd?.FireMode?.FireMode=="single","single-only fire mode initialized");
+rootTemplate.Properties.Slots=[MakeSlot(body,"mod_mount",null),MakeSlot(body,"front_plate",plateId:Id(plate))];
+Check(realBuilder.Build(nested).Count==3,"null filter is safe for exact installed mount");
+rootTemplate.Properties.Slots=[MakeSlot(body,"mod_mount",[Id(plate)])];
+var classBuilder=new AssemblyMaterializer(id=>templates.GetValueOrDefault(id),_=>false,
+    (id,allowed)=>id==Id(mount)&&allowed==Id(plate),nativeHelper.GenerateUpdForItem,new AssemblyEvidence());
+Check(classBuilder.Build(nested).Count==3,"ordinary ancestor filter works without inventory evidence");
+// Regression for numbered native container IDs: generic Slot.Name was
+// previously saved instead of Slot.ID, losing the MPX/MDR mount position.
+Check(SlotIdentity.NumberedAlias("mod_mount_001","mod_mount"),"numbered mount is a legacy alias");
+Check(SlotIdentity.NumberedAlias("MOD_MOUNT_002","mod_mount"),"legacy alias matches case-insensitively");
+Check(!SlotIdentity.NumberedAlias("mod_mount_001","mod_mount_002"),"numbered slot never remaps to siblings");
+Check(!SlotIdentity.NumberedAlias("mod_mount_001_000","mod_mount_001"),"precise numbered IDs never expand");
+Check(!SlotIdentity.NumberedAlias("mod_mount_extra","mod_mount"),"unrelated named slot is not a numbered alias");
+Check(!SlotIdentity.NumberedAlias("mod_mount_","mod_mount"),"empty suffix is not an alias");
+rootTemplate.Properties.Slots=[MakeSlot(body,"mod_mount_000",[Id(mount)]),MakeSlot(body,"mod_mount_001",[Id(mount)]),MakeSlot(body,"mod_mount_002",[Id(mount)])];
+AssemblyPart[] numbered=[new AssemblyPart(body,-1,""),new AssemblyPart(mount,0,"mod_mount_001"),new AssemblyPart(optic,1,"mod_scope")];
+var numberedBuilder=Builder(new AssemblyEvidence());
+Check(numberedBuilder.Build(numbered)[1].SlotId=="mod_mount_001","new exact container ID is preserved");
+Check(numberedBuilder.Build([new(body,-1,""),new(mount,0,"mod_mount_000"),new(mount,0,"mod_mount_002")]).Count==3,"two actual mounts with same display name can coexist");
+Check(Reject(numberedBuilder,nested),"ambiguous old generic slot does not guess");
+Check(Reject(numberedBuilder,[new(body,-1,""),new(mount,0,"mod_mount_003")]),"missing precise slot cannot be silently moved");
+var sourceProof=new AssemblyEvidence();
+sourceProof.Add([originalRoot,originalMount with{SlotId="mod_mount_001"}],3);
+sourceProof.Add([originalRoot,originalMount with{SlotId="mod_mount_000"}],1);
+Check(Builder(sourceProof).Build(nested)[1].SlotId=="mod_mount_001","legacy migration prefers current inventory over stock preset");
+Check(Builder(sourceProof).Build(numbered)[1].SlotId=="mod_mount_001","exact numbered ID unaffected by legacy evidence");
+Check(Builder(sourceProof).Build([new(body,-1,""),new(mount,0,"mod_mount_002")])[1].SlotId=="mod_mount_002","exact new build overrides different inventory position");
+sourceProof.Add([originalRoot,originalMount with{SlotId="mod_mount_002"}],3);
+Check(Reject(Builder(sourceProof),nested),"equally strong conflicting legacy positions require re-save");
+rootTemplate.Properties.Slots=[MakeSlot(body,"mod_mount_000",[Id(optic)]),MakeSlot(body,"mod_mount_001",[Id(mount)]),MakeSlot(body,"mod_mount_002",[Id(plate)])];
+Check(numberedBuilder.Build(nested)[1].SlotId=="mod_mount_001","unique compatible legacy numbered slot recovered without inventory");
+Check(Reject(numberedBuilder,[new(body,-1,""),new(mount,0,"mod_mount_000")]),"incompatible precise slot is rejected, not remapped");
+rootTemplate.Properties.Slots=[MakeSlot(body,"mod_mount_001",[])];
+Check(Builder(sourceProof).Build(nested)[1].SlotId=="mod_mount_001","legacy alias with incomplete filter is recovered from exact evidence");
+Check(Reject(numberedBuilder,nested),"legacy alias with no filter or evidence is rejected");
+// Reproduce the reported pair using only the two user-provided template IDs
+// and synthetic slots; no game database assets are bundled.
+const string reportedParent="5c5db63a2e2216000f1b284a",reportedChild="689c8b454b91399db3085f2a";
+templates[Id(reportedParent)]=MakeTemplate(reportedParent,MakeSlot(reportedParent,"mod_mount_000",[Id(reportedChild)]),MakeSlot(reportedParent,"mod_mount_001",[Id(reportedChild)]));
+templates[Id(reportedChild)]=MakeTemplate(reportedChild);
+var reportedRoot=new Item{Id=new MongoId(),Template=Id(reportedParent)};
+var reportedMount=new Item{Id=new MongoId(),Template=Id(reportedChild),ParentId=reportedRoot.Id.ToString(),SlotId="mod_mount_001"};
+var reportedEvidence=new AssemblyEvidence();
+reportedEvidence.Add([reportedRoot,reportedMount],3);
+Check(Builder(reportedEvidence).Build([new(reportedParent,-1,""),new(reportedChild,0,"mod_mount")])[1].SlotId=="mod_mount_001","reported MPX attachment regression restores numbered inventory slot");
+Console.WriteLine("All 138 checks passed.");
 
 static void Check(bool success,string name)
 {
