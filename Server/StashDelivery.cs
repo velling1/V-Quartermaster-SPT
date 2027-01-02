@@ -26,13 +26,17 @@ public sealed partial class SptQuartermasterBackend
         var trees=new List<List<Item>>();
         bool box=itemHelper.IsOfBaseclass(id, BaseClasses.AMMO_BOX);
         var preset=card.IsPreset?presetHelper.GetDefaultPreset(id):null;
-        if (card.IsPreset && preset is null) return new(false,"Default preset is not available. Try Messenger.");
+        if (card.Assembly is null && card.IsPreset && preset is null) return new(false,"Default preset is not available. Try Messenger.");
         int left=quantity;
         while(left>0)
         {
             if(trees.Count>=Protocol.MaxDirectStacks)return new(false,"Too many stacks for one drop.");
             List<Item> tree;
-            if(preset is not null)
+            if(card.Assembly!=null)
+            {
+                tree=BuildAssembly(card.Assembly);left--;
+            }
+            else if(preset is not null)
             {
                 tree=cloner.Clone(preset.Items)!.ReplaceIDs().ToList();
                 var root=tree.FirstOrDefault(x=>x.Template==id&&!tree.Any(y=>y.Id.ToString()==x.ParentId));

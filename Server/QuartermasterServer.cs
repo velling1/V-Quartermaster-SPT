@@ -25,7 +25,7 @@ public sealed class QuartermasterMetadata : IModMetadata
     public string Name { get; init; } = "Quartermaster";
     public string Author { get; init; } = "velling";
     public List<string>? Contributors { get; init; }
-    public Version Version { get; init; } = new("0.3.3");
+    public Version Version { get; init; } = new("0.4.2");
     public Range SptVersion { get; init; } = new("5.0.1");
     public bool HasPrepatcher { get; init; }
     public List<string>? Incompatibilities { get; init; }
@@ -64,7 +64,7 @@ public sealed partial class SptQuartermasterBackend(ItemGiveService giveService,
     SPTarkov.Server.Core.Helpers.Items.PresetHelper presetHelper,
     SPTarkov.Server.Core.Utils.Cloners.ICloner cloner, JsonUtil jsonUtil,
     SPTarkov.Server.Core.Models.Spt.Tables.TemplateTable templateTable,
-    SPTarkov.Server.Core.Services.Locales.LocaleService localeService)
+    SPTarkov.Server.Core.Services.Locales.LocaleService localeService, MailSendService mailSendService)
     : IQuartermasterBackend
 {
     private static readonly Dictionary<string, string> CurrencyIds = new()
@@ -123,7 +123,7 @@ public sealed partial class SptQuartermasterBackend(ItemGiveService giveService,
     public int MailCount(string id, int quantity) => giveService.CountMailItems(new GiveItemLine(id, quantity));
 
     public Task<int> Give(MongoId session, ItemCard item, int quantity, bool fir) =>
-        giveService.GiveAsync(session, [new GiveItemLine(item.Id, quantity)],
+        item.Assembly!=null?GiveAssembly(session,item,quantity,fir):giveService.GiveAsync(session, [new GiveItemLine(item.Id, quantity)],
             $"V'S QUARTERMASTER DELIVERY: {item.Name} x{Protocol.Number(quantity)}", fir && item.Currency.Length == 0);
 }
 
@@ -189,7 +189,7 @@ public sealed class QuartermasterService(
             if (_receipts.TryGetValue(key, out var saved))
             {
                 if (saved.Order.ItemId != request.ItemId || saved.Order.Quantity != request.Quantity ||
-                    saved.Order.FoundInRaid != request.FoundInRaid || saved.Order.Drop != request.Drop)
+                    saved.Order.FoundInRaid != request.FoundInRaid || saved.Order.Drop != request.Drop || !SavedAssembly.Same(saved.Order.Assembly,request.Assembly))
                     return Json(Fail(request, "Request ID already belongs to a different delivery."));
                 return Json(saved.Reply);
             }
@@ -199,6 +199,14 @@ public sealed class QuartermasterService(
             {
                 var card = backend.Option(request.ItemId);
                 if (card is null) return Json(Fail(request, "Item not available in the server catalogue."));
+                if(request.Assembly!=null)
+                {
+                    if(!SavedAssembly.Valid(request.Assembly)||request.Assembly[0].Template!=card.Id||card.Currency.Length!=0)
+                        return Json(Fail(request,"Invalid saved attachment layout."));
+                    if(request.Quantity>Protocol.MaxDirectStacks)
+                        return Json(Fail(request,"Saved builds are limited to 20 copies per request."));
+                    card=card with {Assembly=request.Assembly,IsPreset=true,StackSize=1};
+                }
                 var validation = Protocol.ValidateAmount(card, request.Quantity, backend.Balance(session));
                 if (validation is not null) return Json(Fail(request, validation));
                 if (backend.MailCount(card.Id, request.Quantity) > ItemGiveService.MaxItemsPerDelivery)
@@ -236,6 +244,10 @@ public sealed class QuartermasterService(
                     };
                 }
                 if (reply.Ok) log.Info($"[Quartermaster] Local delivery completed: {card.Id} x{request.Quantity}");
+            }
+            catch (InvalidAssemblyException ex)
+            {
+                reply=Fail(request,ex.Message);
             }
             catch (Exception ex)
             {
