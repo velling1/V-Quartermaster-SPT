@@ -5,9 +5,9 @@ namespace Quartermaster;
 
 public static class Protocol
 {
-    public const string CatalogPath = "/singleplayer/quartermaster/v3/catalog";
-    public const string DeliverPath = "/singleplayer/quartermaster/v3/deliver";
-    public const int Revision = 3;
+    public const string CatalogPath = "/singleplayer/quartermaster/v5/catalog";
+    public const string DeliverPath = "/singleplayer/quartermaster/v5/deliver";
+    public const int Revision = 5;
     public const int MaxDirectStacks = 20;
     public const int MaxQuantity = 100_000_000;
     public const int MaxTarcoinQuantity = 1_000_000;
@@ -53,6 +53,7 @@ public static class Protocol
     public static string? ValidateAmount(ItemCard item, int quantity, int currentTarcoins)
     {
         if (quantity <= 0 || quantity > MaxQuantity) return "Enter a positive quantity up to 100,000,000.";
+        if (item.Assembly!=null && quantity>MaxDirectStacks) return "Saved builds are limited to 20 copies per request.";
         if (item.Currency == "TC")
         {
             if (quantity > MaxTarcoinQuantity) return "Add no more than 1,000,000 TarCoins at once.";
@@ -77,6 +78,7 @@ public sealed record ItemCard
     public int Width { get; init; } = 1;
     public int Height { get; init; } = 1;
     public double Price { get; init; }
+    public AssemblyPart[]? Assembly { get; init; }
     public bool IsPreset { get; init; }
     public string Currency { get; init; } = "";
 }
@@ -102,6 +104,7 @@ public record DeliveryOrder
     public int Quantity { get; init; }
     public bool FoundInRaid { get; init; }
     public StashDrop? Drop { get; init; }
+    public AssemblyPart[]? Assembly { get; init; }
 }
 public sealed record DeliveryReply
 {
