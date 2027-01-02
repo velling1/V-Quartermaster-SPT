@@ -25,7 +25,7 @@ public sealed class QuartermasterMetadata : IModMetadata
     public string Name { get; init; } = "Quartermaster";
     public string Author { get; init; } = "velling";
     public List<string>? Contributors { get; init; }
-    public Version Version { get; init; } = new("0.4.2");
+    public Version Version { get; init; } = new("0.4.4");
     public Range SptVersion { get; init; } = new("5.0.1");
     public bool HasPrepatcher { get; init; }
     public List<string>? Incompatibilities { get; init; }

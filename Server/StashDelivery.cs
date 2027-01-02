@@ -25,8 +25,9 @@ public sealed partial class SptQuartermasterBackend
         // Materialize each independent root tree in memory; no inventory changes yet.
         var trees=new List<List<Item>>();
         bool box=itemHelper.IsOfBaseclass(id, BaseClasses.AMMO_BOX);
-        var preset=card.IsPreset?presetHelper.GetDefaultPreset(id):null;
+        var preset=card.Assembly is null&&card.IsPreset?presetHelper.GetDefaultPreset(id):null;
         if (card.Assembly is null && card.IsPreset && preset is null) return new(false,"Default preset is not available. Try Messenger.");
+        var builder=card.Assembly is null?null:CreateAssemblyBuilder(session,card.Assembly);
         int left=quantity;
         while(left>0)
         {
@@ -34,7 +35,7 @@ public sealed partial class SptQuartermasterBackend
             List<Item> tree;
             if(card.Assembly!=null)
             {
-                tree=BuildAssembly(card.Assembly);left--;
+                tree=builder!.Build(card.Assembly);left--;
             }
             else if(preset is not null)
             {
