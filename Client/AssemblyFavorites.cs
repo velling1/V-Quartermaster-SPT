@@ -19,9 +19,9 @@ internal static class AssemblyCapture
             parts.Add(new(item.StringTemplateId,parent,slot));
             var c=item.TryCast<CompoundItem>();
             if(c?.Slots==null)return;
-            foreach(var s in c.Slots.OrderBy(s=>s.Name,StringComparer.Ordinal))
+            foreach(var s in c.Slots.OrderBy(s=>s.ID,StringComparer.Ordinal))
             {
-                if(s.ContainedItem is {} child&&child.TryCast<Ammo>()==null)Visit(child,index,s.Name);
+                if(s.ContainedItem is {} child&&child.TryCast<Ammo>()==null)Visit(child,index,s.ID);
             }
         }
         Visit(root,-1,"");
@@ -40,7 +40,18 @@ internal static class AssemblyCapture
             var p=parts[i];
             nodes[i]=factory.CreateItem(Guid.NewGuid().ToString("N")[..24],p.Template,null);
             if(i==0)continue;
-            var slot=nodes[p.Parent].TryCast<CompoundItem>()?.Slots?.FirstOrDefault(s=>s.Name==p.Slot);
+            var slots=nodes[p.Parent].TryCast<CompoundItem>()?.Slots;
+            var slot=slots?.FirstOrDefault(s=>SlotIdentity.Exact(s.ID,p.Slot));
+            // Legacy previews have no authoritative server inventory evidence.
+            // Only choose a numbered position if the native compatibility
+            // check leaves one unambiguous choice. Actual delivery is server-side.
+            if(slot==null&&slots!=null)
+            {
+                var candidates=slots.Where(s=>s.ContainedItem==null
+                    &&SlotIdentity.NumberedAlias(s.ID,p.Slot)
+                    &&s.CheckCompatibility(nodes[i])).ToArray();
+                if(candidates.Length==1)slot=candidates[0];
+            }
             if(slot==null)throw new InvalidOperationException("Preview attachment slot unavailable.");
             slot.AddWithoutRestrictions(nodes[i]);
             if(slot.ContainedItem?.Id!=nodes[i].Id)throw new InvalidOperationException("Preview attachment could not be placed.");

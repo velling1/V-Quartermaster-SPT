@@ -103,7 +103,7 @@ internal sealed partial class Overlay
             }
         }
         Label(new Rect(18,580,108,20),"SPT 5.0.1",11,Muted,center:true);
-        Label(new Rect(18,603,108,20),"v0.4.2",11,Muted,center:true);
+        Label(new Rect(18,603,108,20),"v0.4.4",11,Muted,center:true);
     }
     private void AddCart(ItemCard item,string amount,bool fir)
     {
